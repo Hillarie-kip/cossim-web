@@ -25,6 +25,7 @@ import toast from 'react-hot-toast';
  * @param {Function} props.onExportStart - Callback when export starts
  * @param {Function} props.onExportSuccess - Callback when export succeeds
  * @param {Function} props.onExportError - Callback when export fails
+ * @param {Function} props.excelExtraSheets - Optional (rows, onProgress) => [{ name, data, columns }] for more Excel sheets
  */
 const ExportProgressToast = ({ label, current, total }) => {
   const pct = total ? Math.min(100, Math.round((current / total) * 100)) : 0;
@@ -62,6 +63,7 @@ const TableExportIcons = ({
   onExportStart,
   onExportSuccess,
   onExportError,
+  excelExtraSheets = null,
 }) => {
   const [isExporting, setIsExporting] = React.useState(false);
   const { user } = useAuth();
@@ -122,8 +124,9 @@ const TableExportIcons = ({
         filename,
         sheetName: title,
         fetchAllData,
-        onProgress: (current, total) => {
-          toast.loading(<ExportProgressToast label="Fetching records" current={current} total={total} />, { id: toastId });
+        extraSheets: excelExtraSheets,
+        onProgress: (current, total, label = "Fetching records") => {
+          toast.loading(<ExportProgressToast label={label} current={current} total={total} />, { id: toastId });
         },
       });
 

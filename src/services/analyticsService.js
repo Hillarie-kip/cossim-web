@@ -54,6 +54,8 @@ export const getShipmentTrackingAnalytics = async (params = {}) => {
 
 const analyticsService = {
   getDCARReport,
+  getDeliveryRateReport,
+  getDeliveryRateMonthly,
   getShipmentOrderAnalytics,
   getShipmentTrackingAnalytics,
 };
@@ -63,4 +65,29 @@ export default analyticsService;
 export async function getDCARReport(params = {}) {
   const response = await api.get(buildAnalyticsUrl(apiRoutes.analytics.dcAR, params));
   return unwrapAnalyticsResponse(response.data, "Failed to retrieve the DC AR report.");
+}
+
+/**
+ * Delivery Rate report: one row per DC, DC staff member and rider, with
+ * All/Delivered counts for today, this week and this month (dbo.spOpsDeliveryRate).
+ * Accepts the rows either as ResponseData itself or as ResponseData.Rows.
+ */
+const toRowList = (data) => {
+  if (Array.isArray(data)) return data;
+  const rows = data?.Rows ?? data?.rows;
+  return Array.isArray(rows) ? rows : [];
+};
+
+export async function getDeliveryRateReport(params = {}) {
+  const response = await api.get(buildAnalyticsUrl(apiRoutes.analytics.deliveryRate, params));
+  return toRowList(unwrapAnalyticsResponse(response.data, "Failed to retrieve the delivery rate report."));
+}
+
+/**
+ * Delivery Rate monthly comparison (dbo.spOpsDeliveryRateMonthly): one row per
+ * DC/rider per month with AllOrders and Delivered, plus staff-to-DC mapping rows.
+ */
+export async function getDeliveryRateMonthly(params = {}) {
+  const response = await api.get(buildAnalyticsUrl(apiRoutes.analytics.deliveryRateMonthly, params));
+  return toRowList(unwrapAnalyticsResponse(response.data, "Failed to retrieve the monthly delivery rate."));
 }

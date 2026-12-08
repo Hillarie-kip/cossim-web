@@ -55,6 +55,10 @@ const apiRoutes = {
 
   analytics: {
     dcAR: `${API_BASE}/api/Analytics/GetDCARReport`,
+    // Backed by dbo.spOpsDeliveryRate (params: dcCode, asOfDate).
+    deliveryRate: `${API_BASE}/api/Analytics/GetDeliveryRateReport`,
+    // Backed by dbo.spOpsDeliveryRateMonthly (params: dcCode, startDate, endDate).
+    deliveryRateMonthly: `${API_BASE}/api/Analytics/GetDeliveryRateMonthly`,
     shipmentOrders: `${API_BASE}/api/Analytics/GetShipmentOrderAnalytics`,
     shipmentTracking: `${API_BASE}/api/Analytics/GetShipmentTrackingAnalytics`,
   },

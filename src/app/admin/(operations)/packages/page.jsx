@@ -178,6 +178,24 @@ const hasVendorAction = (order) => Boolean(order?.HasVendorAction ?? order?.hasV
 
 const isHistoryAttempt = (event) => /(?:1st|2nd|3rd|first|second|third)\s+attempt/i.test(String(event?.StatusName || event?.StatusCode || ""));
 
+// History tab and its Excel export list tracking steps newest first.
+const compareHistoryNewestFirst = (a, b) => {
+  const timeDifference = new Date(b.EventTime || b.DateAdded || 0) - new Date(a.EventTime || a.DateAdded || 0);
+  return timeDifference
+    || Number(b.SequenceNo || 0) - Number(a.SequenceNo || 0)
+    || Number(b.EventID || 0) - Number(a.EventID || 0);
+};
+// One row per tracking step, with the same wording and date format as the History tab.
+const HISTORY_EXPORT_COLUMNS = [
+  { title: "Order NO", dataIndex: "OrderNO" },
+  { title: "Step", dataIndex: "Step" },
+  { title: "Date", dataIndex: "Date" },
+  { title: "Actioned By", dataIndex: "ActionedBy" },
+  { title: "Phone", dataIndex: "Phone" },
+  { title: "Notes", dataIndex: "Notes" },
+];
+const MAX_HISTORY_EXPORT_ORDERS = 200;
+
 const parsePackageFilterDate = (value) => {
   if (!value) return null;
   const [year, month, day] = value.split("-").map(Number);
@@ -2623,6 +2641,55 @@ const PackagesList = ({ initialStatusName = "", initialTask = "deliver" }) => {
     return Number.isNaN(date.getTime()) ? null : date;
   };
 
+  const historyExportRows = (order, events) => [...events].sort(compareHistoryNewestFirst).map((event) => ({
+    OrderNO: order?.OrderNO || event.OrderNO || event.OrderNo || "",
+    Step: getHistoryStatus(event, dcOptions, order),
+    Date: formatPackageDate(event.EventTime || event.DateAdded)?.toLocaleString("en-GB") || "-",
+    ActionedBy: event.ActorName || event.ActionedBy || event.CreatedBy || event.UpdatedBy || "-",
+    Phone: event.ActorPhoneNumber || event.actorPhoneNumber || "",
+    Notes: isHistoryAttempt(event) || isVendorNote(event) ? getUserHistoryNotes(event) : "",
+  }));
+
+  /**
+   * Second sheet of the toolbar Excel export: tracking history, one row per step,
+   * worded like the History tab. Fetches each order's timeline (6 at a time).
+   */
+  const buildHistoryExportSheets = async (orders, onProgress) => {
+    const name = "Tracking History";
+    if (!orders?.length) return [];
+    if (orders.length > MAX_HISTORY_EXPORT_ORDERS) {
+      notify.error(`Tracking history is added for up to ${MAX_HISTORY_EXPORT_ORDERS} orders. Filter the list to include it (${orders.length} orders).`);
+      return [{
+        name,
+        columns: [{ title: "Note", dataIndex: "Note" }],
+        data: [{ Note: `Not included: this export has ${orders.length} orders. Filter Task Management to ${MAX_HISTORY_EXPORT_ORDERS} orders or fewer to include tracking history.` }],
+      }];
+    }
+    const queue = [...orders];
+    const results = new Map();
+    let done = 0;
+    let failed = 0;
+    const worker = async () => {
+      while (queue.length) {
+        const order = queue.shift();
+        try {
+          const response = await getShipmentTimeline({ orderNo: order.OrderNO });
+          results.set(order.OrderNO, prepareShipmentHistory(extractResponseList(response)));
+        } catch {
+          failed += 1;
+          results.set(order.OrderNO, []);
+        }
+        done += 1;
+        onProgress?.(done, orders.length, "Fetching tracking history");
+      }
+    };
+    onProgress?.(0, orders.length, "Fetching tracking history");
+    await Promise.all(Array.from({ length: Math.min(6, orders.length) }, worker));
+    if (failed) notify.error(`Tracking history could not be loaded for ${failed} order${failed === 1 ? "" : "s"}.`);
+    const rows = orders.flatMap((order) => historyExportRows(order, results.get(order.OrderNO) || []));
+    return [{ name, columns: HISTORY_EXPORT_COLUMNS, data: rows }];
+  };
+
   // Aging = days the order has stayed in the DC since it was added to the system.
   const getAgingDays = (dateAddedValue) => {
     const date = formatPackageDate(dateAddedValue);
@@ -3045,6 +3112,7 @@ const PackagesList = ({ initialStatusName = "", initialTask = "deliver" }) => {
             filename="packages-export"
             title="Task Management Orders"
             fetchAllData={fetchAllDataForExport}
+            excelExtraSheets={buildHistoryExportSheets}
             pdfOrientation="landscape"
             onExportSuccess={(format, result) => {
               // Reset pagination to first page after export
@@ -3570,12 +3638,7 @@ const PackagesList = ({ initialStatusName = "", initialTask = "deliver" }) => {
                     {detailView === "history" && <section><h6>Tracking history</h6>
                       {detailDataLoading && detailHistory.length === 0 ? <p className="packages-detail-muted">Loading tracking history…</p> : detailHistory.length > 0 ? (
                         <div className="packages-detail-history-list">
-                          {[...detailHistory].sort((a, b) => {
-                            const timeDifference = new Date(b.EventTime || b.DateAdded || 0) - new Date(a.EventTime || a.DateAdded || 0);
-                            return timeDifference
-                              || Number(b.SequenceNo || 0) - Number(a.SequenceNo || 0)
-                              || Number(b.EventID || 0) - Number(a.EventID || 0);
-                          }).map((event, index) => (
+                          {[...detailHistory].sort(compareHistoryNewestFirst).map((event, index) => (
                             <article className="packages-detail-history-step" key={event._historyKey || index}>
                               <div className="packages-detail-history-rail" aria-hidden="true">
                                 <span className="packages-detail-history-node" />

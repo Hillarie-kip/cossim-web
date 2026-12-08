@@ -267,7 +267,8 @@ export const exportToExcel = async ({
   filename = 'table-export',
   sheetName = 'Sheet1',
   fetchAllData = null,
-  onProgress = null
+  onProgress = null,
+  extraSheets = null
 }) => {
   try {
     // If fetchAllData is provided (server-side pagination), fetch all data.
@@ -329,6 +330,20 @@ export const exportToExcel = async ({
     // Create workbook
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
+
+    // Optional extra sheets built from the exported rows, e.g. per-order details:
+    // extraSheets(exportData, onProgress) -> [{ name, data, columns }]
+    if (typeof extraSheets === 'function') {
+      const sheets = (await extraSheets(exportData, onProgress)) || [];
+      for (const sheet of sheets) {
+        const extraColumns = getExportableColumns(sheet.columns);
+        const extra = XLSX.utils.json_to_sheet(prepareDataForExport(sheet.data, sheet.columns), {
+          header: extraColumns.map(col => col.title),
+        });
+        extra['!cols'] = extraColumns.map(col => ({ wch: col.width || Math.max(col.title.length + 5, 15) }));
+        XLSX.utils.book_append_sheet(workbook, extra, sheet.name.slice(0, 31));
+      }
+    }
     
     // Add metadata
     workbook.Props = {

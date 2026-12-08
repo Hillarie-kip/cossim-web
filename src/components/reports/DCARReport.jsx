@@ -7,13 +7,16 @@ import { useGlobalFilters } from "@/contexts/GlobalFiltersContext";
 import { AnalyticsCsvButton, AnalyticsErrorState, AnalyticsLoadingState, AnalyticsMetricCard, AnalyticsReportHeader, AnalyticsSection } from "./AnalyticsReportUI";
 import { downloadReportCsv, readAnalyticsValue as read } from "@/utils/analyticsReportUtils";
 import { categories, normalizeRow, sumRows, display } from "./kpiReportUtils";
+import DeliveryRateReport from "./DeliveryRateReport";
 import "@/style/css/analytics-reports.css";
 import styles from "./DCARReport.module.scss";
 
 export default function DCARReport() {
   const { filters } = useGlobalFilters();
   const applied = useMemo(() => ({ startDate: filters.startDate || "", endDate: filters.endDate || "", vendorCode: filters.vendorCode || "", dcCode: filters.dcCodes || filters.dcCode || "__NONE__" }), [filters.startDate, filters.endDate, filters.vendorCode, filters.dcCodes, filters.dcCode]);
-  const [categoryKey, setCategoryKey] = useState("dispatch");
+  // "delivery" is the Delivery Rate tab, which loads its own data; the rest are DC AR categories.
+  const [categoryKey, setCategoryKey] = useState("delivery");
+  const isDelivery = categoryKey === "delivery";
   const [refresh, setRefresh] = useState(0);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -22,9 +25,10 @@ export default function DCARReport() {
   const [refreshedAt, setRefreshedAt] = useState(null);
   const [sort, setSort] = useState({ key: "AwaitingDC", descending: true });
   const reload = () => setRefresh(value => value + 1);
-  const category = categories.find(item => item.key === categoryKey);
+  const category = categories.find(item => item.key === categoryKey) || categories[0];
   useEffect(() => {
     let active = true;
+    if (isDelivery) { setLoading(false); setError(""); return () => { active = false; }; }
     setLoading(true); setError(""); setData(null);
     if (applied.startDate && applied.endDate && applied.startDate > applied.endDate) {
       setError("Start date must be on or before end date."); setLoading(false);
@@ -39,7 +43,7 @@ export default function DCARReport() {
       .catch(reason => { if (active) setError(reason.message || "Unable to load OPS KPI."); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [applied, refresh]);
+  }, [applied, refresh, isDelivery]);
   const rows = useMemo(() => (read(data, categoryKey === "dispatch" ? "DispatchRows" : categoryKey === "reverse" ? "ReverseRows" : "Rows", []) || []).map(normalizeRow), [data, categoryKey]);
   const dcRows = rows.filter(row => !row.isHub);
   const hubs = categoryKey === "reverse" ? (read(data, "HubReturnRows", []) || []).map(normalizeRow) : rows.filter(row => row.isHub);
@@ -76,7 +80,11 @@ export default function DCARReport() {
   const renderRow = row => <tr key={row.DCCode}><th scope="row"><strong>{row.DCName}</strong><small>{row.DCCode}{row.isHub ? " · hub" : ""}</small></th>{columns.map(column => cell(row, column))}</tr>;
   const exportCsv = () => downloadReportCsv(`cs-kpi-${categoryKey}-${applied.startDate || "all"}-${applied.endDate || "all"}.csv`, [{ key: "DCCode", label: "DC code", value: row => row.DCCode }, { key: "DCName", label: "Distribution centre", value: row => row.DCName }, ...columns.map(column => ({ ...column, value: row => row[column.key] }))], visible);
   return <div className={`content analytics-report-page ${styles.page}`}>
-    <AnalyticsReportHeader title="OPS KPI" activeReport="dc-ar" reportTabs={categories.map(item => <button type="button" role="tab" key={item.key} aria-selected={categoryKey === item.key} className={categoryKey === item.key ? "active" : ""} onClick={() => { setCategoryKey(item.key); setSort({ key: item.sort, descending: !item.ascending }); }}>{item.label}</button>)} onRefresh={reload} refreshing={loading} />
+    <AnalyticsReportHeader title="OPS KPI" activeReport="dc-ar" reportTabs={[
+      <button type="button" role="tab" key="delivery" aria-selected={isDelivery} className={isDelivery ? "active" : ""} onClick={() => setCategoryKey("delivery")}>Delivery Rate</button>,
+      ...categories.map(item => <button type="button" role="tab" key={item.key} aria-selected={categoryKey === item.key} className={categoryKey === item.key ? "active" : ""} onClick={() => { setCategoryKey(item.key); setSort({ key: item.sort, descending: !item.ascending }); }}>{item.label}</button>),
+    ]} onRefresh={reload} refreshing={loading} />
+    {isDelivery ? <DeliveryRateReport dcCode={applied.dcCode} startDate={applied.startDate} endDate={applied.endDate} refresh={refresh} /> : <>
     <div className={styles.metadata}><span>Date range: <b>{applied.startDate || "All dates"} – {applied.endDate || "present"}</b></span><span>Last refreshed: <b>{refreshedAt && !loading ? refreshedAt.toLocaleString("en-GB", { timeZone: "Africa/Nairobi" }) + " EAT" : "—"}</b></span><span>Stations: <b>{applied.dcCode === "__ALL__" ? "All" : applied.dcCode === "__NONE__" ? "None selected" : applied.dcCode}</b></span></div>
     {loading ? <AnalyticsLoadingState /> : error ? <AnalyticsErrorState message={error} onRetry={reload} /> : <>
       <div className={`analytics-metric-grid ${styles.metrics}`}>{cards.map(([label, value, helper, kind]) => <AnalyticsMetricCard key={label} icon={Target} label={label} value={display(value, kind)} helper={helper} />)}</div>
@@ -92,6 +100,7 @@ export default function DCARReport() {
         {categoryKey === "reverse" && hubs.filter(matches).length > 0 && <><h6 className={styles.subheading}>Reverse KPI · HQ → Vendor</h6><div className={styles.tableWrap}><table className={styles.table}><thead><tr><th>Location</th><th>Received at HQ</th><th>Accepted by vendor</th><th>% accepted</th><th>Pending</th></tr></thead><tbody>{hubs.filter(matches).map(row => <tr key={row.DCCode}><th scope="row">{row.DCName}<small>{row.DCCode} · hub</small></th>{[{ key: "ReturnedKCS" }, { key: "AcceptedVendor" }, { key: "AcceptanceRate", kind: "rate" }, { key: "AcceptancePending", kind: "pending" }].map(column => cell(row, column))}</tr>)}</tbody></table></div></>}
         <p className={styles.footnote}>Cards cover all stations in the applied filters. Table totals follow search results. Percentages use combined counts; unavailable figures are left blank.</p>
       </AnalyticsSection>
+    </>}
     </>}
   </div>;
 }
