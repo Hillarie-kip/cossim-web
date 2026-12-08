@@ -2053,7 +2053,15 @@ const PackagesList = ({ initialStatusName = "", initialTask = "deliver" }) => {
       setBatchPanelOrders([]);
       setBatchScannedKeys([]);
     } catch (error) {
-      notify.error(error.message || "Failed to receive the scanned packages");
+      const updatedOrderNumbers = new Set(error.updatedOrderNumbers);
+      if (updatedOrderNumbers.size) {
+        setBatchPanelOrders((current) => current.filter((order) => !updatedOrderNumbers.has(order.OrderNO)));
+        setBatchScannedKeys((current) => current.filter((orderNO) => !updatedOrderNumbers.has(orderNO)));
+        setSelectedRowKeys((current) => current.filter((orderNO) => !updatedOrderNumbers.has(orderNO)));
+        await loadShipmentOrders({ pageNo: pagination.currentPage, forceRefresh: true });
+        setTaskRefreshVersion((version) => version + 1);
+      }
+      if (!error.updatedOrderNumbers) notify.error(error.message || "Failed to receive the scanned packages");
     } finally {
       setBatchSubmitting(false);
     }

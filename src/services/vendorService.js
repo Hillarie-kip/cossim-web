@@ -279,6 +279,14 @@ export const getVendorPayments = async (params = {}) => {
 
 // Export all vendor service functions
 const vendorService = {
+    async generateIntegrationGuide(vendorCode) {
+        const query = new URLSearchParams({ vendorCode });
+        const response = await api.post(`${apiRoutes.vendors.integrationGuide}?${query}`, {});
+        if (!response.data?.Data?.ApiKey || !response.data.Documentation?.trim()) {
+            throw new Error(response.data?.Message || "The API did not return the complete vendor guide.");
+        }
+        return { ...response.data.Data, Documentation: response.data.Documentation };
+    },
     getVendors,
     createVendor,
     updateVendor,

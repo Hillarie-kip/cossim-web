@@ -652,7 +652,11 @@ export const useShipment = (initialParams = {}) => {
         : [];
       if (!response || response.Error || Number(response.FailedCount) > 0 || failedOrders.length) {
         const details = failedOrders.map((result) => `${result.OrderNO || "Order"}: ${result.Message || "Update failed"}`).join("; ");
-        throw new Error(details || response?.Message || "Failed to update shipment status batch");
+        const error = new Error(details || response?.Message || "Failed to update shipment status batch");
+        error.updatedOrderNumbers = Array.isArray(response?.Data)
+          ? response.Data.filter((result) => result.Error === false).map((result) => result.OrderNO)
+          : [];
+        throw error;
       }
       notify.success("Shipment status batch updated successfully");
 
