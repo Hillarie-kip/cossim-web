@@ -6,6 +6,7 @@ import { all_routes } from "@/Router/all_routes";
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { requestPasscode, confirmResetPassword } from "@/services/authService";
+import PhoneOrEmailInput, { emptyLoginValue, toLoginPayload } from "@/components/auth/PhoneOrEmailInput";
 
 const ForgotPasswordPage = () => {
   const route = all_routes;
@@ -13,7 +14,10 @@ const ForgotPasswordPage = () => {
 
   // State management
   const [step, setStep] = useState(1); // 1: Request passcode, 2: Reset password
-  const [phoneNumber, setPhoneNumber] = useState("");
+  // Country code + phone number, or email address
+  const [loginValue, setLoginValue] = useState(emptyLoginValue);
+  // Where the code was sent, partly hidden (from the API), e.g. "+254 7•••••729"
+  const [sentTo, setSentTo] = useState({ phone: "", email: "" });
   const [resetCode, setResetCode] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -26,15 +30,19 @@ const ForgotPasswordPage = () => {
     e.preventDefault();
     setError(null);
     setSuccess(null);
+    const { valid, error: inputError, login, countryCode } = toLoginPayload(loginValue);
+    if (!valid) {
+      setError(inputError);
+      return;
+    }
     setLoading(true);
-    
+
     try {
-      const payload = {
-        phoneNumber: phoneNumber,
-      };
-      
-      await requestPasscode(payload);
-      setSuccess("Reset code requested. Check your email or WhatsApp; delivery may take a moment.");
+      // A phone number (with its country code) or an email; the API finds the account either way.
+      const result = await requestPasscode({ phoneNumber: login, countryCode });
+      const data = result?.Data || result?.data || {};
+      setSentTo({ phone: data.MaskedPhone || "", email: data.MaskedEmail || "" });
+      setSuccess("Reset code requested. Delivery may take a moment.");
       setStep(2);
     } catch (err) {
       setError(err?.message || "Failed to send passcode. Please try again.");
@@ -61,14 +69,16 @@ const ForgotPasswordPage = () => {
     }
     
     setLoading(true);
-    
+
     try {
+      const { login, countryCode } = toLoginPayload(loginValue);
       const payload = {
         resetCode: resetCode,
         password: password,
-        phoneNumber: phoneNumber,
+        phoneNumber: login,
+        countryCode,
       };
-      
+
       await confirmResetPassword(payload);
       setSuccess("Password reset successfully! Redirecting to login...");
       
@@ -109,7 +119,7 @@ const ForgotPasswordPage = () => {
             <div className="login-userheading">
               <h3>Forgot Password</h3>
               <h4>
-                Enter your phone number to receive a passcode
+                Enter your phone number or email to receive a passcode by WhatsApp and email
               </h4>
             </div>
             {error && (
@@ -122,21 +132,7 @@ const ForgotPasswordPage = () => {
                 {success}
               </div>
             )}
-            <div className="form-login">
-              <label className="form-label">Phone Number</label>
-              <div className="form-addons">
-                <input
-                  type="tel"
-                  className="form-control"
-                  placeholder="Enter your phone number (e.g., 0720968729)"
-                  pattern="[0-9]{10}"
-                  title="Please enter a valid 10-digit phone number"
-                  value={phoneNumber}
-                  onChange={(e) => setPhoneNumber(e.target.value)}
-                  required
-                />
-              </div>
-            </div>
+            <PhoneOrEmailInput id="reset-login" value={loginValue} onChange={setLoginValue} disabled={loading} />
             <div className="form-login">
               <button type="submit" className="btn btn-login" disabled={loading}>
                 {loading ? "Sending Passcode..." : "Send Passcode"}
@@ -159,9 +155,16 @@ const ForgotPasswordPage = () => {
           <div className="login-userset">
             <div className="login-userheading">
               <h3>Reset Password</h3>
-              <h4>
-                Enter the passcode sent to {phoneNumber} and your new password
-              </h4>
+              {sentTo.phone || sentTo.email ? (
+                <h4>
+                  We sent a passcode to
+                  {sentTo.phone && <><br />WhatsApp: <strong>{sentTo.phone}</strong></>}
+                  {sentTo.email && <><br />Email: <strong>{sentTo.email}</strong></>}
+                  <br />Enter it below with your new password.
+                </h4>
+              ) : (
+                <h4>Enter the passcode we sent you and your new password</h4>
+              )}
             </div>
             {error && (
               <div className="alert alert-danger" role="alert">
@@ -229,7 +232,7 @@ const ForgotPasswordPage = () => {
                   className="btn-link hover-a"
                   style={{ border: 'none', background: 'none', color: 'inherit', textDecoration: 'underline' }}
                 >
-                  Back to Phone Number
+                  Back to Phone Number or Email
                 </button>
                 {" | "}
                 <Link to={route.signin} className="hover-a">

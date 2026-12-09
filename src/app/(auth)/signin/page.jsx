@@ -9,6 +9,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { userLogin } from "@/services/authService";
 import useDashboardRedirection from "@/hooks/useDashboardRedirection";
 import DashboardSelectionModal from "@/components/modals/DashboardSelectionModal";
+import PhoneOrEmailInput, { emptyLoginValue, toLoginPayload } from "@/components/auth/PhoneOrEmailInput";
 
 const SignInPage = () => {
   const route = all_routes;
@@ -25,7 +26,8 @@ const SignInPage = () => {
     closeDashboardModal,
   } = useDashboardRedirection();
 
-  const [phoneNumber, setPhoneNumber] = useState("");
+  // Country code + phone number, or email address
+  const [loginValue, setLoginValue] = useState(emptyLoginValue);
   const [password, setPassword] = useState("");
   const [remember, setRemember] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -35,12 +37,21 @@ const SignInPage = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError(null);
+    // `identifier` (not `login`) so it does not hide the AuthContext login() below.
+    const { valid, error: inputError, login: identifier, countryCode, phoneNumber } = toLoginPayload(loginValue);
+    if (!valid) {
+      setError(inputError);
+      return;
+    }
     setLoading(true);
-    
+
     try {
-      // adjust payload keys if your API expects different names
+      // `login` + `countryCode` identify the account; `phoneNumber` is kept for APIs
+      // that do not read them yet.
       const payload = {
-        phoneNumber: phoneNumber,
+        login: identifier,
+        countryCode,
+        phoneNumber,
         password: password,
       };
       
@@ -81,21 +92,7 @@ const SignInPage = () => {
                 {error}
               </div>
             )}
-            <div className="form-login">
-              <label className="form-label">Phone Number</label>
-              <div className="form-addons">
-                <input
-                  type="tel"
-                  className="form-control"
-                  placeholder="Enter your phone number (e.g., 0720968729)"
-                  pattern="[0-9]{10}"
-                  title="Please enter a valid 10-digit phone number"
-                  value={phoneNumber}
-                  onChange={(e) => setPhoneNumber(e.target.value)}
-                  required
-                />
-              </div>
-            </div>
+            <PhoneOrEmailInput id="signin-login" value={loginValue} onChange={setLoginValue} disabled={loading || redirecting} showCountry={false} />
             <div className="form-login">
               <label>Password</label>
               <div className="pass-group">
