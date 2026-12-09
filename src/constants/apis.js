@@ -114,6 +114,8 @@ const apiRoutes = {
   },
 
   vendors: {
+    integrationGuide: `${API_BASE}/api/Vendor/GenerateIntegrationGuide`,
+    externalApiBase: `${API_BASE}/api/External`,
     list: `${API_BASE}/api/Vendor/GetVendor`,
     create: `${API_BASE}/api/Vendor/PostVendor`,
     update: `${API_BASE}/api/Vendor/UpdateVendor`,

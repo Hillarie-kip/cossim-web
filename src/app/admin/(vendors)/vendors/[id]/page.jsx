@@ -8,10 +8,15 @@ import Swal from "sweetalert2";
 import Link from "@/components/Link";
 import vendorService from "@/services/vendorService";
 import notify from "@/lib/toast";
+import VendorIntegrationGuide from "@/components/vendor/VendorIntegrationGuide";
+import { useAuth } from "@/contexts/AuthContext";
+import { hasRole } from "@/utils/roleMapping";
+import { RoleType } from "@/constants/user-roles";
 
 const VendorDetailPage = () => {
   const params = useParams();
   const router = useRouter();
+  const { user } = useAuth();
   const MySwal = withReactContent(Swal);
   const [vendorData, setVendorData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -178,6 +183,9 @@ const VendorDetailPage = () => {
           </div>
         </div>
         <div className="page-btn d-flex gap-2">
+          {vendorData.statusID === 1 && hasRole(user?.AssignedRoles ?? [], RoleType.ADMIN) && (
+            <VendorIntegrationGuide key={vendorData.vendorCode} vendorCode={vendorData.vendorCode} />
+          )}
           <Link to="/admin/vendors" className="btn btn-outline-secondary">
             <ArrowLeft size={16} className="me-2" />
             Back to Vendors
