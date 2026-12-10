@@ -29,7 +29,8 @@ export const toLoginPayload = (value) => {
   const digits = typed.replace(/\D/g, "");
   const international = typed.startsWith("+") || typed.startsWith("00");
   const national = international ? digits.replace(/^00/, "").slice(dial.length) : digits.replace(/^0+/, "");
-  const valid = national.length >= 6 && national.length <= 13;
+  // No upper limit: international numbers can be longer than a Kenyan 10-digit number.
+  const valid = national.length >= 6;
   return { valid, error: valid ? "" : "Enter a valid phone number.", login: typed, countryCode: `+${dial}`, phoneNumber: `0${national}` };
 };
 
