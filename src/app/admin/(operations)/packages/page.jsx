@@ -318,6 +318,9 @@ const getOrderAgeDays = (value) => {
   return Math.max(0, Math.floor((todayDay - addedDay) / 86400000));
 };
 
+// "SLA Not Started": the order has not been dispatched, so its SLA clock has not begun.
+const isSlaNotStarted = (order) => /NOT STARTED/.test(String(order?.SLAStatus || order?.slaStatus || "").replaceAll("_", " ").toUpperCase());
+
 const getOrderSlaState = (order) => {
   const status = String(order?.SLAStatus || order?.slaStatus || "").replaceAll("_", " ").trim().toUpperCase();
   const isBreached = order?.IsSLABreached ?? order?.SLABreached ?? order?.isSlaBreached;
@@ -330,9 +333,18 @@ const getOrderSlaState = (order) => {
   const deadlineValue = order?.SLADeadline || order?.ExpectedDeliveryDate || order?.DueDate;
   const deadline = deadlineValue ? new Date(deadlineValue) : null;
 
+  if (isSlaNotStarted(order)) {
+    return { level: "green", priority: 2, label: "SLA not started", color: "#12b76a" };
+  }
+  // Not dispatched yet and past its pre-dispatch limit (counted from order creation).
+  if (/NOT DISPATCHED/.test(String(order?.SLAStatus || order?.slaStatus || "").toUpperCase())) {
+    return { level: "red", priority: 0, label: "Not dispatched – overdue", color: "#f04438" };
+  }
+
   let level = "green";
-  if (isBreached === true || /PAST SLA|BREACH|OVERDUE|EXPIRED/.test(status)) level = "red";
-  else if (isBreached === false || /WITHIN|COMPLIANT|ON TRACK/.test(status)) level = "green";
+  if (isBreached === true || /PAST SLA|BREACH|OVERDUE|EXPIRED|EXCEEDED/.test(status)) level = "red";
+  // "SLA NOT STARTED": next-day order not dispatched yet, so its SLA clock has not begun.
+  else if (isBreached === false || /WITHIN|COMPLIANT|ON TRACK|NOT STARTED/.test(status)) level = "green";
   else if (Number.isFinite(timeDifference) && Number.isFinite(timeThreshold) && timeThreshold > 0) {
     level = timeDifference > timeThreshold ? "red" : "green";
   }
@@ -410,6 +422,10 @@ const inferExpectedSlaStage = (order) => {
 };
 
 const getOrderSlaTiming = (order) => {
+  if (isSlaNotStarted(order)) {
+    const stage = formatExpectedSlaStage(order?.ExpectedStep ?? order?.expectedStep) || inferExpectedSlaStage(order);
+    return { notStarted: true, elapsedMinutes: -1, difference: "Not started", limit: "-", expected: stage || "dispatch" };
+  }
   const lapseValue = order?.SLATimeLapse ?? order?.slaTimeLapse;
   const overdueMinutes = order?.SLATimeDifference ?? order?.slaTimeDifference;
   const thresholdValue = order?.SLATimeThreshold ?? order?.slaTimeThreshold;
@@ -2914,9 +2930,9 @@ const PackagesList = ({ initialStatusName = "", initialTask = "deliver" }) => {
           <div className="packages-sla-date-cell py-1">
             <div className="packages-sla-value" title={sla.label} style={{ color: sla.color }}>
               <span aria-hidden="true" style={{ width: 9, height: 9, borderRadius: "50%", backgroundColor: sla.color, flex: "0 0 9px" }} />
-              <strong>{timing.difference} elapsed</strong>
+              <strong>{timing.notStarted ? "SLA not started" : `${timing.difference} elapsed`}</strong>
             </div>
-            <span className="packages-date-time">Limit {timing.limit} · Expected {timing.expected}</span>
+            <span className="packages-date-time">{timing.notStarted ? "Clock starts at dispatch" : `Limit ${timing.limit}`} · Expected {timing.expected}</span>
             <span className="packages-date-time allow-wrap">
               {date ? date.toLocaleString("en-GB") : "-"}
             </span>
@@ -3457,7 +3473,7 @@ const PackagesList = ({ initialStatusName = "", initialTask = "deliver" }) => {
                           return <label className={`list-group-item d-flex align-items-center justify-content-between gap-2 ${isResolved ? "bg-light" : ""}`} key={`${item.HandoverCode || "blind"}-${item.OrderNO}`}>
                             <span className="d-flex align-items-center gap-2">
                               <input type="checkbox" className="form-check-input m-0" checked={receivedOrderKeys.includes(item.OrderNO)} disabled={isResolved} onChange={(event) => setReceivedOrderKeys((current) => event.target.checked ? [...new Set([...current, item.OrderNO])] : current.filter((key) => key !== item.OrderNO))} />
-                              <span><strong>{item.OrderNO}</strong>{item.SLA && <small className="d-block" style={{ color: getOrderSlaState(item.SLA).color }}>{getOrderSlaState(item.SLA).label} · {getOrderSlaTiming(item.SLA).difference} elapsed · Expected {getOrderSlaTiming(item.SLA).expected}</small>}</span>
+                              <span><strong>{item.OrderNO}</strong>{item.SLA && <small className="d-block" style={{ color: getOrderSlaState(item.SLA).color }}>{getOrderSlaTiming(item.SLA).notStarted ? "SLA not started" : <>{getOrderSlaState(item.SLA).label} · {getOrderSlaTiming(item.SLA).difference} elapsed</>} · Expected {getOrderSlaTiming(item.SLA).expected}</small>}</span>
                               {isReceived && <small className="text-success fw-semibold">{item.IsCurrentAssignment === false ? "Moved to another batch" : "Received / resolved"}</small>}
                               {isLost && <small className="text-danger fw-semibold">Lost</small>}
                             </span>
@@ -3611,7 +3627,7 @@ const PackagesList = ({ initialStatusName = "", initialTask = "deliver" }) => {
                     <section><h6>Shipment</h6>
                       <DetailItem label="Status" value={detailPanelOrder.StatusName || detailPanelOrder.StatusCode} />
                       <DetailItem label="Date added" value={formatPackageDate(detailPanelOrder.DateAdded)?.toLocaleString("en-GB")} />
-                      <DetailItem label="SLA" value={`${getOrderSlaState(detailPanelOrder).label} · ${getOrderSlaTiming(detailPanelOrder).difference} (expected ${getOrderSlaTiming(detailPanelOrder).expected})`} />
+                      <DetailItem label="SLA" value={getOrderSlaTiming(detailPanelOrder).notStarted ? "SLA not started (clock starts at dispatch)" : `${getOrderSlaState(detailPanelOrder).label} · ${getOrderSlaTiming(detailPanelOrder).difference} (expected ${getOrderSlaTiming(detailPanelOrder).expected})`} />
                     </section>
                     <section><h6>Contacts</h6>
                       <DetailItem label="Sender" value={detailPanelOrder.VendorName || detailPanelOrder.SenderCompanyName} />

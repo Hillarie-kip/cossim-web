@@ -7,9 +7,12 @@
 .toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; margin-bottom: 16px; color: #786d66; font-size: 12px; input { max-width: 360px; font-size: 13px; } }
 .notice { padding: 15px 18px; margin-bottom: 18px; border: 1px solid #edc560; border-radius: 9px; background: #fff7e0; color: #735622; font-size: 12px; line-height: 1.7; }
 .tableWrap { overflow-x: auto; border: 1px solid #ece3dd; border-radius: 9px; }
+// Delivery Rate: "No orders" in place of a rate.
+.noOrders { color: #98a2b3; font-weight: 500; font-size: 11px; }
 .table { border-collapse: collapse; width: 100%; font-size: 12px; color: #233047;
   th, td { padding: 14px 15px; border-bottom: 1px solid #ece3dd; text-align: right; white-space: nowrap; }
-  th:first-child { text-align: left; min-width: 220px; }
+  // The name column only: in a two-row header the second row starts with a figure column.
+  thead tr:first-child th:first-child, tbody th:first-child, tfoot th:first-child { text-align: left; min-width: 220px; }
   thead { background: #f6f0eb; th { font-size: 10px; text-transform: uppercase; letter-spacing: .045em; color: #796b61; } tr:first-child th:not(:first-child) { text-align: center; background: #f3e9e2; border-left: 5px solid #fff; } }
   button { border: 0; padding: 0; background: transparent; color: inherit; font: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; }
   button:focus-visible { outline: 2px solid #d9682b; outline-offset: 4px; }
@@ -95,12 +98,15 @@
 .monthMessage { color: #b4501f; font-weight: 600; }
 @media(max-width: 760px) { .monthGrid { grid-template-columns: repeat(6, minmax(44px, 1fr)); } }
 
-/* Monthly comparison: keep the name column in view while scrolling across months */
+/* Keep the name column in view while scrolling sideways */
 .stickyFirst {
-  th:first-child { position: sticky; left: 0; z-index: 1; background: #fff; box-shadow: 1px 0 0 #ece3dd; }
-  thead th:first-child { background: #f6f0eb; }
+  thead tr:first-child th:first-child, tbody th:first-child, tfoot th:first-child {
+    position: sticky; left: 0; z-index: 2; background: #fff; box-shadow: 1px 0 0 #ece3dd; min-width: 240px;
+  }
+  thead tr:first-child th:first-child { background: #f6f0eb; }
   tfoot th:first-child { background: #f5ede6; }
-  :global(tr) > th:first-child { min-width: 240px; }
+  // Carry the white gaps between Today / This week / This month down into the second header row.
+  thead tr:nth-child(2) th:nth-child(3n+1) { border-left: 5px solid #fff; }
 }
 .stickyFirst tr.subtotal th:first-child { background: #faf4ee; }
 .stickyFirst tr.group th:first-child { position: static; background: #fcf9f6; box-shadow: none; }

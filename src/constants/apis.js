@@ -1,5 +1,7 @@
 // API base URL
-const API_BASE = "https://click.cossim.co.ke";
+// Live API by default. To test against a local API, put
+// NEXT_PUBLIC_API_BASE=http://localhost:59389 in .env.local (not committed).
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "https://click.cossim.co.ke";
 
 const apiRoutes = {
   account: {

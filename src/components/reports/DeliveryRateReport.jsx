@@ -35,15 +35,14 @@ const PERIOD_COLUMNS = [["Today", "Today"], ["Week", "This week"], ["Month", "Th
 const RANGE_KEY = "Range"; // monthly mode: the whole selected range
 const MAX_MONTHS = 12;      // months shown at once; a longer date range keeps the latest 12
 // The list dropdown. `kind` is "dc" for DC staff and riders, or vendor / agent / manager.
-// `optional` lists are only offered when they have rows (no sales agent data is returned today).
 const VIEWS = [
   { key: "users", label: "All users", noun: "User", search: "user or DC", match: () => true },
   { key: "operators", label: "DC Operators", noun: "DC operator", search: "DC operator or DC", match: (p) => p.kind === "dc" && p.isDCOperator },
   { key: "riders", label: "Riders", noun: "Rider", search: "rider or DC", match: (p) => p.kind === "dc" && p.isRider },
   { key: "handlers", label: "Package Handlers", noun: "Package handler", search: "package handler or DC", match: (p) => p.kind === "dc" && p.isPackageHandler },
   { key: "vendors", label: "Vendors", noun: "Vendor", search: "vendor, DC or region", match: (p) => p.kind === "vendor" },
-  { key: "agents", label: "Sales Agents", noun: "Sales agent", search: "sales agent or vendor", match: (p) => p.kind === "agent", optional: true },
-  { key: "managers", label: "Sales Managers", noun: "Sales manager", search: "sales manager or agent", match: (p) => p.kind === "manager", optional: true },
+  { key: "agents", label: "Sales Agents", noun: "Sales agent", search: "sales agent or vendor", match: (p) => p.kind === "agent" },
+  { key: "managers", label: "Sales Managers", noun: "Sales manager", search: "sales manager or vendor", match: (p) => p.kind === "manager" },
 ];
 // Lists where no two rows share an order, so their total is the plain sum of the rows.
 const SUMMED_VIEWS = new Set(["riders", "vendors", "agents", "managers"]);
@@ -53,7 +52,7 @@ const VIEW_NOTES = {
   handlers: "Package handlers are credited with the figures of the DC they are mapped to, so everyone at one DC shows the same figures. All orders: orders received at the DC.",
   vendors: "All orders: orders the vendor created, counted at their destination DC.",
   agents: "All orders: orders created by the vendors the sales agent brought in.",
-  managers: "All orders: orders created by the vendors of the sales manager's agents.",
+  managers: "All orders: orders created by the vendors the sales manager brought in (their referral code).",
   users: "Each row uses its role's measure. DC staff: orders received at their DCs. Riders: orders on their manifest. Vendors, sales agents and sales managers: orders created.",
 };
 const BUSINESS_LEVELS = { VENDOR: "vendor", AGENT: "agent", MANAGER: "manager" };
@@ -65,7 +64,7 @@ const partsOf = (person) => (person.kind === "dc" ? person.dcs : person.parts);
 const partCountLabel = (person) => {
   if (person.kind === "vendor") return plural(person.parts.length, "DC");
   if (person.kind === "agent") return plural(person.parts.length, "vendor");
-  if (person.kind === "manager") return plural(person.parts.length, "agent");
+  if (person.kind === "manager") return plural(person.parts.length, "vendor");
   return person.mappedDCCount > person.dcs.length
     ? `${person.dcs.length} of ${person.mappedDCCount} mapped DCs in this filter`
     : plural(person.dcs.length, "DC");
@@ -77,8 +76,9 @@ const toCount = (value) => {
 };
 const isTrue = (value) => value === true || value === 1 || String(value).toLowerCase() === "true" || value === "1";
 const rateOf = (delivered, all) => (all > 0 ? (delivered / all) * 100 : null);
-const formatRate = (value) => (value == null ? "—" : `${value.toFixed(1)}%`);
-const rateTone = (value) => (value == null ? "" : value < 40 ? styles.danger : value < 70 ? styles.watch : styles.good);
+// No orders in the period: say so (a rate of 0% would wrongly suggest nothing was delivered).
+const formatRate = (value) => (value == null ? "No orders" : `${value.toFixed(1)}%`);
+const rateTone = (value) => (value == null ? styles.noOrders : value < 40 ? styles.danger : value < 70 ? styles.watch : styles.good);
 const formatDay = (value) => {
   if (!value) return null;
   const date = new Date(`${String(value).slice(0, 10)}T00:00:00`);
@@ -242,6 +242,8 @@ const buildModel = (rows, keys, rankKey) => {
       people.set(key, { key, kind, code: row.userCode, name: row.userName || row.userCode, roles: new Set([BUSINESS_ROLES[kind]]), isDCOperator: false, isRider: false, isPackageHandler: false, mappedDCCount: null, dcs: [], parts: [] });
     }
     const person = people.get(key);
+    // A sales person with no vendor linked comes as one row with no item: listed, with no orders.
+    if ((kind === "agent" || kind === "manager") && !row.itemCode) return;
     const code = row.itemCode || row.dcCode;
     const existing = person.parts.find((part) => part.code === code);
     if (existing) {
@@ -269,61 +271,6 @@ const sortValue = (item, key) => {
   }
   return item.totals[key] ?? null;
 };
-
-/* ---------- Sample data (layout preview only, clearly labelled on screen) ---------- */
-const sample = (Level, DCCode, DCName, UserCode, UserName, RoleName, IsDCOperator, MappedDCCount, counts) => {
-  const [AllToday, DeliveredToday, AllWeek, DeliveredWeek, AllMonth, DeliveredMonth] = counts;
-  return { Level, DCCode, DCName, UserCode, UserName, RoleName, IsDCOperator, MappedDCCount, AllToday, DeliveredToday, AllWeek, DeliveredWeek, AllMonth, DeliveredMonth };
-};
-const sampleItem = (Level, UserCode, UserName, ItemCode, ItemName, ItemGroup, counts) => ({
-  ...sample(Level, Level === "VENDOR" ? ItemCode : "", Level === "VENDOR" ? ItemName : "", UserCode, UserName, BUSINESS_ROLES[BUSINESS_LEVELS[Level]], 0, null, counts),
-  ItemCode, ItemName, ItemGroup,
-});
-const UA = [30, 25, 180, 160, 700, 610];
-const UD = [8, 3, 40, 22, 150, 95];
-const UF = [14, 9, 70, 52, 260, 205];
-const SAMPLE_ROWS = [
-  sample("DC", "DC-UA", "KCS CS Station", "", "", "", 0, null, UA),
-  sample("DC", "DC-UD", "Awasi CS Station", "", "", "", 0, null, UD),
-  sample("DC", "DC-UF", "Sample Nakuru Station", "", "", "", 0, null, UF),
-  sample("STAFF", "DC-UA", "KCS CS Station", "U-SAMPLE-1", "Sample Regional Lead Jane", "DC Operator", 1, 12, UA),
-  sample("STAFF", "DC-UD", "Awasi CS Station", "U-SAMPLE-1", "Sample Regional Lead Jane", "DC Operator", 1, 12, UD),
-  sample("STAFF", "DC-UF", "Sample Nakuru Station", "U-SAMPLE-2", "Sample Station Operator Mark", "DC Operator", 1, 1, UF),
-  sample("STAFF", "DC-UD", "Awasi CS Station", "U-SAMPLE-4", "Sample Station Operator Ann", "DC Operator", 1, 1, UD),
-  ...[["DC-UA", "KCS CS Station", UA], ["DC-UD", "Awasi CS Station", UD], ["DC-UF", "Sample Nakuru Station", UF]]
-    .map(([code, name, counts]) => sample("STAFF", code, name, "U-SAMPLE-5", "Sample Head Office User", "Administrator, DC Operator", 1, 103, counts)),
-  sample("STAFF", "DC-UA", "KCS CS Station", "U-SAMPLE-3", "Sample Package Handler", "Package Handler", 0, 1, UA),
-  sample("RIDER", "DC-UA", "KCS CS Station", "R-SAMPLE-1", "Sample Rider A", "Rider", 0, null, [12, 10, 60, 55, 210, 190]),
-  sample("RIDER", "DC-UA", "KCS CS Station", "R-SAMPLE-2", "Sample Rider B", "Rider", 0, null, [18, 15, 120, 105, 490, 420]),
-  sample("RIDER", "DC-UD", "Awasi CS Station", "R-SAMPLE-3", "Sample Rider C", "Rider", 0, null, UD),
-  sample("RIDER", "DC-UF", "Sample Nakuru Station", "R-SAMPLE-4", "Sample Rider D", "Rider", 0, null, UF),
-  // Vendor A: 100 orders this month, 40 delivered (5 today, 20 this week), across 5 DCs in 3 regions.
-  ...[
-    ["DC-UA", "KCS CS Station", "Nairobi", [3, 3, 14, 10, 48, 22]],
-    ["DC-UD", "Awasi CS Station", "Nyanza", [1, 1, 8, 5, 30, 10]],
-    ["DC-UF", "Sample Nakuru Station", "Rift Valley", [1, 1, 6, 4, 18, 7]],
-    ["DC-UG", "Sample Eldoret Station", "Rift Valley", [0, 0, 1, 1, 3, 1]],
-    ["DC-UH", "Sample Kitale Station", "Rift Valley", [0, 0, 0, 0, 1, 0]],
-  ].map(([code, name, region, counts]) => sampleItem("VENDOR", "V-SAMPLE-A", "Sample Vendor A", code, name, region, counts)),
-  sampleItem("VENDOR", "V-SAMPLE-B", "Sample Vendor B", "DC-UA", "KCS CS Station", "Nairobi", [10, 8, 50, 41, 190, 160]),
-  sampleItem("VENDOR", "V-SAMPLE-B", "Sample Vendor B", "DC-UF", "Sample Nakuru Station", "Rift Valley", [2, 1, 9, 6, 35, 24]),
-  // Nothing created today but one delivered: Today shows "—" (no orders in the period).
-  sampleItem("VENDOR", "V-SAMPLE-C", "Sample Vendor C", "DC-UD", "Awasi CS Station", "Nyanza", [0, 1, 4, 4, 20, 9]),
-  sampleItem("AGENT", "U-SAMPLE-6", "Sample Sales Agent Peter", "V-SAMPLE-A", "Sample Vendor A", "", [5, 5, 29, 20, 100, 40]),
-  sampleItem("AGENT", "U-SAMPLE-6", "Sample Sales Agent Peter", "V-SAMPLE-C", "Sample Vendor C", "", [0, 1, 4, 4, 20, 9]),
-  sampleItem("AGENT", "U-SAMPLE-7", "Sample Sales Agent Grace", "V-SAMPLE-B", "Sample Vendor B", "", [12, 9, 59, 47, 225, 184]),
-  sampleItem("MANAGER", "U-SAMPLE-8", "Sample Sales Manager Ruth", "U-SAMPLE-6", "Sample Sales Agent Peter", "", [5, 6, 33, 24, 120, 49]),
-  sampleItem("MANAGER", "U-SAMPLE-8", "Sample Sales Manager Ruth", "U-SAMPLE-7", "Sample Sales Agent Grace", "", [12, 9, 59, 47, 225, 184]),
-];
-/** Turns the period sample into monthly rows with made-up but steady month-to-month variation. */
-const sampleMonthlyRows = (monthKeys) => SAMPLE_ROWS.flatMap((row) => {
-  if (row.Level === "STAFF") return [row];
-  return monthKeys.map((key, index) => {
-    const swing = [0.86, 0.94, 1.0, 0.9, 1.06, 0.97, 1.03, 0.92, 1.08, 0.95, 1.01, 0.89][index % 12];
-    const all = Math.round(row.AllMonth * (0.8 + index * 0.04));
-    return { ...row, MonthStart: `${key.slice(1, 5)}-${key.slice(5)}-01`, AllOrders: all, Delivered: Math.min(all, Math.round(all * (row.DeliveredMonth / row.AllMonth) * swing)) };
-  });
-});
 
 /* ---------- Pop-up card pieces ---------- */
 /** One column's rate, counts and a progress bar. */
@@ -520,29 +467,43 @@ const breakdownGroups = (person, peopleByKey, keys) => {
     }));
   }
   if (person.kind === "manager") {
+    // A manager's rows are their own vendors; if a row is one of their sales agents, it opens to that agent's vendors.
     return person.parts.map((part) => {
-      const vendors = peopleByKey.get(`agent:${part.code}`)?.parts || [];
-      return { ...asItem(part, plural(vendors.length, "vendor")), children: vendors.map((vendor) => asItem(vendor, vendor.code)) };
+      const agent = peopleByKey.get(`agent:${part.code}`);
+      if (!agent) return asItem(part, part.code);
+      return { ...asItem(part, plural(agent.parts.length, "vendor")), children: agent.parts.map((vendor) => asItem(vendor, vendor.code)) };
     });
   }
   return person.parts.map((part) => asItem(part, part.code));
 };
+/** Breakdown for DC staff and riders: one row per DC; a staff member's DCs open to show their riders. */
+const dcBreakdownGroups = (person, dcs) => person.dcs.map((dc) => {
+  const riders = dc.kind === "rider" ? [] : dcs.get(dc.code)?.riders || [];
+  return {
+    key: `${dc.code}|${dc.kind}`,
+    code: dc.code,
+    name: dc.name,
+    sub: `${dc.code} · ${dc.kind === "rider" ? "Rider at this DC" : plural(riders.length, "rider")}`,
+    metrics: dc.metrics,
+    children: riders.map((rider) => ({ key: rider.userCode, code: rider.userCode, name: rider.userName || rider.userCode, sub: "Rider", metrics: rider })),
+  };
+});
 const BREAKDOWN_TEXT = {
   vendor: { heading: "By region and destination DC", first: "Region / DC", search: "Search DC or region", small: "DCs" },
   agent: { heading: "By vendor", first: "Vendor", search: "Search vendor" },
-  manager: { heading: "By sales agent", first: "Sales agent / vendor", search: "Search agent or vendor" },
+  manager: { heading: "By vendor", first: "Vendor", search: "Search vendor" },
 };
 const CARD_NOTES = {
   vendor: "Vendor figures: orders the vendor created in the period, by destination DC, and orders delivered in the period.",
   agent: "Sales agent figures: orders created in the period by the vendors they brought in, and orders delivered in the period.",
-  manager: "Sales manager figures: orders created in the period by their sales agents' vendors, and orders delivered in the period.",
+  manager: "Sales manager figures: orders created in the period by the vendors they brought in (their referral code), and orders delivered in the period.",
 };
 
 /**
  * Pop-up card for one person: their delivery rate per column (Today/Week/Month,
  * or a chart and table per month), then a card per mapped DC.
  */
-const PersonDeliveryCard = ({ person, dcs, peopleByKey, showRiders, columns, summary, monthly, onClose }) => {
+const PersonDeliveryCard = ({ person, dcs, peopleByKey, columns, summary, monthly, onClose }) => {
   if (!person) return null;
   const flagPerson = true;
   const [summaryKey, summaryLabel] = summary;
@@ -614,58 +575,21 @@ const PersonDeliveryCard = ({ person, dcs, peopleByKey, showRiders, columns, sum
         ) : (
         <>
         <h6 className={styles.modalHeading}>By distribution centre</h6>
-        {!person.dcs.length && <p className="text-muted small mb-0">Not mapped to any DC in the selected stations.</p>}
-        <div className={styles.dcGrid}>
-          {[...person.dcs]
-            .sort((a, b) => b.metrics[`Delivered${summaryKey}`] - a.metrics[`Delivered${summaryKey}`] || byName(a, b))
-            .map((dc) => {
-              const riders = showRiders ? dcs.get(dc.code)?.riders || [] : [];
-              const headlineRate = rateOf(dc.metrics[`Delivered${summaryKey}`], dc.metrics[`All${summaryKey}`]);
-              return (
-                <div className={styles.dcCard} key={`${dc.code}|${dc.kind}`}>
-                  <div className={styles.dcCardHeader}>
-                    <div>
-                      <strong>{dc.name}</strong>
-                      <small>{dc.code} · {dc.kind === "rider" ? "Rider at this DC" : `${riders.length || "No"} rider${riders.length === 1 ? "" : "s"}`}</small>
-                    </div>
-                    <span className={rateTone(headlineRate)} title={summaryLabel}>{formatRate(headlineRate)}</span>
-                  </div>
-                  <div className={styles.dcStats}>
-                    {columns.map(([key, label]) => {
-                      const rate = rateOf(dc.metrics[`Delivered${key}`], dc.metrics[`All${key}`]);
-                      return (
-                        <div key={key}>
-                          <span>{monthly ? label.split(" ")[0] : label}</span>
-                          <strong className={rateTone(rate)}>{formatRate(rate)}</strong>
-                          <small>{formatReportNumber(dc.metrics[`Delivered${key}`])} / {formatReportNumber(dc.metrics[`All${key}`])}</small>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  {riders.length > 0 && (
-                    <div className={styles.riderChips}>
-                      <span>Riders · {summaryLabel.toLowerCase()}</span>
-                      {riders.map((rider) => {
-                        const rate = rateOf(rider[`Delivered${summaryKey}`], rider[`All${summaryKey}`]);
-                        return (
-                          <div key={rider.userCode} className={styles.riderChip}>
-                            <span>{rider.userName || rider.userCode}</span>
-                            <small>{formatReportNumber(rider[`Delivered${summaryKey}`])} / {formatReportNumber(rider[`All${summaryKey}`])}</small>
-                            <strong className={rateTone(rate)}>{formatRate(rate)}{rate != null && rate > 100 && " ⚠"}</strong>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-        </div>
+        {!person.dcs.length ? <p className="text-muted small mb-0">Not mapped to any DC in the selected stations.</p> : (
+          <BreakdownTable
+            key={person.key}
+            groups={dcBreakdownGroups(person, dcs)}
+            columns={monthly ? [summary] : columns}
+            summaryKey={summaryKey}
+            firstLabel="DC / rider"
+            searchLabel="Search DC or rider"
+          />
+        )}
         <p className={styles.footnote}>
           {person.isRider
             ? "Rider figures: orders put on their manifest, and orders they delivered."
-            : "Staff are credited with the figures of each DC they are mapped to; the overall rate adds those DCs together."}
-          {" "}Delivered ÷ all orders. Figures show delivered / all orders.
+            : "Staff are credited with the figures of each DC they are mapped to; the overall rate adds those DCs together. Click a DC to see its riders."}
+          {" "}Weakest rate first. Delivered ÷ all orders. Figures show delivered / all orders.
         </p>
         </>
         )}
@@ -679,7 +603,6 @@ export default function DeliveryRateReport({ dcCode, startDate, endDate, refresh
   const [rawRows, setRawRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [showSample, setShowSample] = useState(false);
   const [view, setView] = useState("users");
   const [search, setSearch] = useState("");
   const [showInactive, setShowInactive] = useState(false);
@@ -726,9 +649,9 @@ export default function DeliveryRateReport({ dcCode, startDate, endDate, refresh
   }, [monthly, dcCode, rangeStart, rangeEnd, endDate, refresh]);
 
   const sourceRows = useMemo(() => {
-    if (monthly) return pivotMonthly(showSample ? sampleMonthlyRows(columnKeys) : rawRows, columnKeys);
-    return (showSample ? SAMPLE_ROWS : rawRows).map(normalizePeriodRow);
-  }, [monthly, showSample, rawRows, columnKeys]);
+    if (monthly) return pivotMonthly(rawRows, columnKeys);
+    return rawRows.map(normalizePeriodRow);
+  }, [monthly, rawRows, columnKeys]);
   const model = useMemo(() => buildModel(sourceRows, metricKeys, summary[0]), [sourceRows, metricKeys, summary[0]]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const term = search.trim().toLowerCase();
@@ -762,7 +685,6 @@ export default function DeliveryRateReport({ dcCode, startDate, endDate, refresh
   const coveredDCTotals = sumMetrics([...new Set(visiblePeople.flatMap((person) => person.dcs.map((dc) => dc.code)))].map((code) => model.dcs.get(code)?.row), metricKeys);
   const summedTotals = sumMetrics(visiblePeople.map((person) => person.totals), metricKeys);
   const viewCounts = useMemo(() => Object.fromEntries(VIEWS.map((item) => [item.key, model.people.filter(item.match).length])), [model]);
-  const viewOptions = VIEWS.filter((item) => !item.optional || viewCounts[item.key] > 0 || item.key === view);
   const viewCount = viewCounts[viewDef.key];
   const hiddenCount = viewCount - visiblePeople.length;
   const columnCount = columns.length * 3 + 1;
@@ -821,7 +743,7 @@ export default function DeliveryRateReport({ dcCode, startDate, endDate, refresh
     ]);
     const csvColumns = monthly ? [...columns, summary] : columns;
     // Breakdown = DC (DC staff, riders, vendors), vendor (sales agents) or sales agent (sales managers).
-    const breakdownLabel = { vendors: "Destination DC", agents: "Vendor", managers: "Sales agent", users: "DC / vendor / agent" }[view] || "Distribution centre";
+    const breakdownLabel = { vendors: "Destination DC", agents: "Vendor", managers: "Vendor", users: "DC / vendor / agent" }[view] || "Distribution centre";
     const csv = [
       { key: "person", label: viewDef.noun, value: (row) => row.person },
       { key: "userCode", label: view === "vendors" ? "Vendor code" : "User code", value: (row) => row.userCode },
@@ -856,7 +778,7 @@ export default function DeliveryRateReport({ dcCode, startDate, endDate, refresh
       ["Delivered this month", formatReportNumber(allDCTotals.DeliveredMonth), `Of ${formatReportNumber(allDCTotals.AllMonth)} orders received at DCs`],
       ["Delivery rate this month", formatRate(rateOf(allDCTotals.DeliveredMonth, allDCTotals.AllMonth)), "Delivered ÷ received at DCs"],
     ];
-  const emptyMessage = error && !showSample
+  const emptyMessage = error
     ? "Delivery rate data is not available yet."
     : `No ${viewDef.label.toLowerCase()} match these filters.`;
   const stations = dcCode === "__ALL__" ? "All" : dcCode === "__NONE__" ? "None selected" : dcCode;
@@ -879,17 +801,8 @@ export default function DeliveryRateReport({ dcCode, startDate, endDate, refresh
         </span>
       </div>
 
-      {error && !showSample && (
-        <div className={styles.notice} role="status">
-          ⚠ {error}{" "}
-          <button type="button" className="btn btn-link btn-sm p-0 align-baseline" onClick={() => setShowSample(true)}>Preview the layout with sample data</button>
-        </div>
-      )}
-      {showSample && (
-        <div className={styles.notice} role="status">
-          Sample data: these are not real figures.{" "}
-          <button type="button" className="btn btn-link btn-sm p-0 align-baseline" onClick={() => setShowSample(false)}>Hide sample</button>
-        </div>
+      {error && (
+        <div className={styles.notice} role="status">⚠ {error}</div>
       )}
 
       {loading ? <AnalyticsLoadingState /> : (
@@ -907,7 +820,7 @@ export default function DeliveryRateReport({ dcCode, startDate, endDate, refresh
                 <label className={styles.listSelect}>
                   <span>Show</span>
                   <select className="form-select form-select-sm" value={view} onChange={(event) => setView(event.target.value)}>
-                    {viewOptions.map(({ key, label }) => (
+                    {VIEWS.map(({ key, label }) => (
                       <option key={key} value={key}>{label} ({formatReportNumber(viewCounts[key])})</option>
                     ))}
                   </select>
@@ -921,7 +834,7 @@ export default function DeliveryRateReport({ dcCode, startDate, endDate, refresh
             </div>
 
             <div className={styles.tableWrap}>
-              <table className={`${styles.table} ${monthly ? styles.stickyFirst : ""}`}>
+              <table className={`${styles.table} ${styles.stickyFirst}`}>
                 <thead>
                   <tr>
                     <th rowSpan={2} scope="col">{heading("Name", viewDef.noun)}</th>
@@ -958,7 +871,7 @@ export default function DeliveryRateReport({ dcCode, startDate, endDate, refresh
               <span className={styles.good}>70%+ · good</span>
               <span className={styles.watch}>40–69% · watch</span>
               <span className={styles.danger}>Below 40% · act now</span>
-              <span>— no orders in period · ⚠ rate over 100%</span>
+              <span>No orders · none in the period · ⚠ rate over 100%</span>
             </div>
             <p className={styles.footnote}>
               {VIEW_NOTES[view]} Delivered: first time an order was marked Delivered (or Payment pending) in the period. Each period counts
@@ -976,7 +889,6 @@ export default function DeliveryRateReport({ dcCode, startDate, endDate, refresh
         person={selectedKey ? peopleByKey.get(selectedKey) || null : null}
         dcs={model.dcs}
         peopleByKey={peopleByKey}
-        showRiders={view === "operators"}
         columns={columns}
         summary={summary}
         monthly={monthly}
