@@ -26,7 +26,7 @@ import { all_routes } from "@/Router/all_routes";
 import Datatable from "@/core/pagination/datatable";
 import ScanLookupQueue from "@/components/ScanLookupQueue";
 import useShipment from "@/hooks/useShipment";
-import { completeHandoverBatch, editHandoverBatch, getHandoverBatchList, getShipmentOrders, getShipmentOrderItems, getShipmentTimeline, postShipmentHandoverBatch, saveShipmentOrderPayment, uploadHandoverReceipt } from "@/services/shipmentService";
+import { completeHandoverBatch, editHandoverBatch, getHandoverBatchList, getShipmentOrders, getShipmentOrderItems, getShipmentTimeline, getShipmentOrderPayment, postShipmentHandoverBatch, saveShipmentOrderPayment, uploadHandoverReceipt } from "@/services/shipmentService";
 import OrderExpandedDetails from "@/components/OrderExpandedDetails";
 import CameraScanInput from "@/components/CameraScanInput";
 import useAdmin from "@/hooks/useAdmin";
@@ -1651,7 +1651,9 @@ const PackagesList = ({ initialStatusName = "", initialTask = "deliver" }) => {
     return value ? String(value).replace(/\D/g, "") : "";
   };
 
-  const collectDeliveryDetails = async (action, onConfirm, onSendPrompt, requiresPayment = true) => {
+  // onCheckPaid: returns { OrderNO: { TransID, Amount } } when every COD order is already paid by an
+  // M-Pesa prompt (recorded automatically when the customer paid), so no new prompt is needed.
+  const collectDeliveryDetails = async (action, onConfirm, onSendPrompt, requiresPayment = true, onCheckPaid = null) => {
     const paymentOptions = [
       { value: "prompt", label: "Prompt" },
       { value: "cod", label: "Cash on Delivery" },
@@ -1665,6 +1667,7 @@ const PackagesList = ({ initialStatusName = "", initialTask = "deliver" }) => {
           <div className="delivery-payment-options">
             {paymentOptions.map((option) => <label key={option.value} className="delivery-payment-option"><input type="checkbox" name="delivery-payment" value={option.value} /><span>{option.label}</span></label>)}
           </div></>}
+          {requiresPayment && <div id="delivery-paid-note" className="alert alert-success mt-3 mb-0 d-none" />}
           {requiresPayment && <><div id="delivery-prompt-phone-wrap" className="mt-3 d-none">
             <label className="form-label fw-semibold" htmlFor="delivery-prompt-phone">M-Pesa phone number</label>
             <div className="input-group">
@@ -1697,6 +1700,23 @@ const PackagesList = ({ initialStatusName = "", initialTask = "deliver" }) => {
         const phoneInput = document.getElementById("delivery-prompt-phone");
         const confirmButton = Swal.getConfirmButton();
         if (confirmButton) confirmButton.disabled = requiresPayment;
+        if (requiresPayment && onCheckPaid) {
+          onCheckPaid().then((paid) => {
+            if (!paid || promptConfirmation || !Swal.isVisible()) return;
+            promptConfirmation = paid;
+            const promptOption = document.querySelector('input[name="delivery-payment"][value="prompt"]');
+            document.querySelectorAll('input[name="delivery-payment"]').forEach((input) => { input.checked = input === promptOption; });
+            referenceWrap?.classList.add("d-none");
+            phoneWrap?.classList.add("d-none");
+            const note = document.getElementById("delivery-paid-note");
+            if (note) {
+              const codes = [...new Set(Object.values(paid).map((payment) => payment.TransID).filter(Boolean))].join(", ");
+              note.textContent = `Already paid via M-Pesa prompt${codes ? ` (${codes})` : ""}. Confirm the delivery once the parcel is handed over.`;
+              note.classList.remove("d-none");
+            }
+            if (confirmButton) confirmButton.disabled = false;
+          }).catch(() => {});
+        }
         phoneInput?.addEventListener("input", () => {
           promptConfirmation = null;
           promptButton.disabled = false;
@@ -1736,7 +1756,7 @@ const PackagesList = ({ initialStatusName = "", initialTask = "deliver" }) => {
         const payment = requiresPayment ? popup?.querySelector('input[name="delivery-payment"]:checked')?.value : "none";
         if (requiresPayment && !payment) return Swal.showValidationMessage("Choose a payment option");
         const phone = String(popup?.querySelector("#delivery-prompt-phone")?.value || "").replace(/\D/g, "");
-        if (payment === "prompt" && !/^(?:0?7\d{8}|2547\d{8})$/.test(phone)) return Swal.showValidationMessage("Enter a valid Kenyan mobile number");
+        if (payment === "prompt" && !promptConfirmation && !/^(?:0?7\d{8}|2547\d{8})$/.test(phone)) return Swal.showValidationMessage("Enter a valid Kenyan mobile number");
         if (payment === "prompt" && !promptConfirmation) return Swal.showValidationMessage("Click Send Prompt and wait for payment confirmation first");
         const reference = popup?.querySelector("#delivery-reference")?.value?.trim() || "";
         if (payment === "cod" && !reference) return Swal.showValidationMessage("Enter the payment reference number");
@@ -1765,7 +1785,7 @@ const PackagesList = ({ initialStatusName = "", initialTask = "deliver" }) => {
       if (resultCode === 0) return result;
       if (resultCode !== 99) throw new Error(result?.ResultDesc || result?.resultDesc || "M-Pesa payment was not completed");
     }
-    throw new Error("M-Pesa confirmation is still pending. Please retry after the customer completes the prompt.");
+    throw new Error("M-Pesa payment not confirmed yet. If the customer pays, the payment is recorded on the order automatically: open Delivery again to confirm it, or send the prompt again.");
   };
 
   const handleDeliveryAction = async (selectedAction) => {
@@ -1867,7 +1887,19 @@ const PackagesList = ({ initialStatusName = "", initialTask = "deliver" }) => {
           if (failedPrompt) throw new Error(failedPrompt.Message || "M-Pesa prompt could not be sent");
           const confirmations = await Promise.all(promptResponses.map((response) => waitForStkConfirmation(response?.Response?.CheckoutRequestID ?? response?.response?.checkoutRequestID ?? response?.CheckoutRequestID)));
           return Object.fromEntries(codOrders.map((order, index) => [order.OrderNO, confirmations[index]]));
-        }, requiresPayment);
+        }, requiresPayment, async () => {
+          // Already paid by an M-Pesa prompt (the API records it when the customer pays)?
+          const found = await Promise.all(codOrders.map(async (order) => {
+            const response = await getShipmentOrderPayment({ orderNO: order.OrderNO }).catch(() => null);
+            const payments = response?.Data || response?.data || [];
+            const paid = payments.find((payment) => String(payment.paymentMethodTypeCode ?? payment.PaymentMethodTypeCode) === "1"
+              && (payment.isCODPayment ?? payment.IsCODPayment)
+              && Number(payment.statusID ?? payment.StatusID ?? 1) === 1
+              && Number(payment.amountPaid ?? payment.AmountPaid ?? 0) >= getCODAmount(order));
+            return paid ? [order.OrderNO, { TransID: paid.transactionID ?? paid.TransactionID, Amount: Number(paid.amountPaid ?? paid.AmountPaid) }] : null;
+          }));
+          return found.every(Boolean) ? Object.fromEntries(found) : null;
+        });
         if (!deliveryDetails) return;
         notify.success(`${orders.length} delivery${orders.length === 1 ? "" : "ies"} confirmed`);
       } else if (action === "schedule") {
